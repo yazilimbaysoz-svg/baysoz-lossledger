@@ -1,0 +1,13 @@
+# Baysöz Labs <baysozlabs@proton.me> — ignore rules for baysoz-lossledger
+.venv/
+uv.lock
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.semgrep/
+dist/
+build/
+*.sarif
+.coverage

@@ -1,0 +1,39 @@
+# Baysöz Labs <baysozlabs@proton.me> — CI workflow for baysoz-lossledger
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          python-version: "3.13"
+      - name: Install package and test tooling
+        run: |
+          uv venv
+          uv pip install -e .
+          uv pip install pytest ruff semgrep
+      - name: Run unit and adversarial witness tests
+        run: uv run pytest -q
+      - name: Static analysis
+        run: uv run ruff check --select E,F,W,S,B .
+      - name: Security analysis
+        run: uv run semgrep --config p/default --error .
+      - name: Adversarial witness tribunal
+        run: |
+          uv run baysoz-lossledger witness --all --dir /tmp/baysoz-witnesses
+          uv run baysoz-lossledger verify /tmp/baysoz-witnesses/clean-pipeline.json
+          uv run baysoz-lossledger verify /tmp/baysoz-witnesses/observed-quiet.json
+          uv run baysoz-lossledger verify /tmp/baysoz-witnesses/partial-success-warn-noise.json --fail-on critical
+
+      # Attribution: Baysöz Labs <baysozlabs@proton.me>

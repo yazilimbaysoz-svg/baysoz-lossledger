@@ -1,0 +1,59 @@
+# Baysöz Labs <baysozlabs@proton.me> — systems-observability engineering division.
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "baysoz-lossledger"
+version = "1.0.0"
+description = "Offline OpenTelemetry Collector internal-telemetry conservation and partial-success loss-ledger oracle with adversarial witnesses and deterministic SARIF 2.1.0 CI gates — Baysöz Labs <baysozlabs@proton.me>"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Baysöz Labs", email = "baysozlabs@proton.me" }]
+maintainers = [{ name = "Baysöz Labs", email = "baysozlabs@proton.me" }]
+keywords = [
+  "observability",
+  "opentelemetry",
+  "otel-collector",
+  "internal-telemetry",
+  "telemetry-loss",
+  "partial-success",
+  "sarif",
+  "sre",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Monitoring",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/yazilimbaysoz-svg/baysoz-lossledger"
+Repository = "https://github.com/yazilimbaysoz-svg/baysoz-lossledger"
+Issues = "https://github.com/yazilimbaysoz-svg/baysoz-lossledger/issues"
+
+[project.scripts]
+baysoz-lossledger = "baysoz_lossledger.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/baysoz_lossledger"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "S", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

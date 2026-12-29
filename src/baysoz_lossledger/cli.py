@@ -1,0 +1,175 @@
+"""Command-line interface for the Baysöz Labs loss-ledger oracle.
+
+Baysöz Labs <baysozlabs@proton.me>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from .constants import ATTRIBUTION, PROJECT_URL, __version__
+from .engine import LedgerReport, reconcile
+from .model import SnapshotError, parse_snapshot
+from .sarif import to_sarif
+from .witnesses import WITNESS_IDS, get_witness, iter_witnesses
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="baysoz-lossledger",
+        description=(
+            "Offline OpenTelemetry Collector internal-telemetry conservation and "
+            "partial-success loss-ledger oracle with deterministic SARIF 2.1.0 CI gates. "
+            f"By {ATTRIBUTION}."
+        ),
+        epilog=f"{ATTRIBUTION} | {PROJECT_URL} | version {__version__}",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"baysoz-lossledger {__version__} — {ATTRIBUTION}",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    verify = sub.add_parser(
+        "verify",
+        help="Reconcile a ledger snapshot against conservation invariants.",
+        description=f"Verify a collector snapshot. By {ATTRIBUTION}.",
+        epilog=f"{ATTRIBUTION}",
+    )
+    verify.add_argument("snapshot", help="Path to a JSON ledger snapshot")
+    verify.add_argument(
+        "--format", choices=("text", "json", "sarif"), default="text", help="Output format"
+    )
+    verify.add_argument(
+        "--fail-on",
+        choices=("critical", "error", "warning", "none"),
+        default="error",
+        help="Minimum finding severity that fails the CI gate",
+    )
+    verify.add_argument("--output", help="Write rendered report to this path instead of stdout")
+
+    explain = sub.add_parser(
+        "explain",
+        help="Print the stage-by-stage conservation equations for a snapshot.",
+        description=f"Explain ledger conservation equations. By {ATTRIBUTION}.",
+        epilog=f"{ATTRIBUTION}",
+    )
+    explain.add_argument("snapshot", help="Path to a JSON ledger snapshot")
+
+    witness = sub.add_parser(
+        "witness",
+        help="List or emit deterministic adversarial witness snapshots.",
+        description=f"Generate adversarial witnesses. By {ATTRIBUTION}.",
+        epilog=f"{ATTRIBUTION}",
+    )
+    witness.add_argument("--list", action="store_true", help="List witness names and descriptions")
+    witness.add_argument("--name", choices=WITNESS_IDS, help="Emit one witness snapshot as JSON")
+    witness.add_argument("--all", action="store_true", help="Emit all witness snapshots")
+    witness.add_argument("--dir", help="Directory for --all witness JSON files")
+    return parser
+
+
+def _gate_failed(report: LedgerReport, fail_on: str) -> bool:
+    levels = {item.level for item in report.findings}
+    if fail_on == "none":
+        return False
+    if fail_on == "critical":
+        return "critical" in levels
+    if fail_on == "warning":
+        return bool(levels)
+    return "critical" in levels or "error" in levels
+
+
+def render_text(report: LedgerReport, gate: str) -> str:
+    """Render a deterministic human-readable ledger report."""
+    lines = [
+        f"baysoz-lossledger {__version__} | {ATTRIBUTION}",
+        f"verdict: {report.verdict} | gate: {gate} | seal: {report.seal[:16]}",
+        f"signal: {report.signal} | pipeline: {report.pipeline} | collector: {report.collector_version}",
+        (
+            f"source: {report.expected_source} | delivered: {report.terminal_delivered} "
+            f"| explained_losses: {report.explained_losses} | retained: {report.retained_backlog} "
+            f"| unexplained_gap: {report.unexplained_gap} | coverage: {report.coverage}"
+        ),
+        f"findings: {len(report.findings)}",
+    ]
+    for finding in report.findings:
+        lines.append(
+            f"  [{finding.level.upper()}] {finding.rule_id} {finding.stage} "
+            f"{finding.pointer} :: {finding.message}"
+        )
+    lines.append("equations:")
+    for equation in report.equations:
+        lines.append(f"  {equation}")
+    return "\n".join(lines) + "\n"
+
+
+def _load_snapshot(path: str) -> dict[str, Any]:
+    text = Path(path).read_text(encoding="utf-8")
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        raise SnapshotError(f"{path}: expected JSON object")
+    return payload
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Execute the CLI and return the process exit code."""
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "witness":
+        if args.list:
+            for name, witness in iter_witnesses():
+                print(f"{name:32s} {witness['description']}")
+            print(f"Generated by {ATTRIBUTION}")
+            return 0
+        if args.name:
+            print(json.dumps(get_witness(args.name)["snapshot"], indent=2, ensure_ascii=False))
+            return 0
+        if args.all:
+            snapshots = {name: witness["snapshot"] for name, witness in iter_witnesses()}
+            if args.dir:
+                target = Path(args.dir)
+                target.mkdir(parents=True, exist_ok=True)
+                for name, snapshot in snapshots.items():
+                    (target / f"{name}.json").write_text(
+                        json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+                    )
+                print(f"Wrote {len(snapshots)} adversarial witnesses to {target} — {ATTRIBUTION}")
+            else:
+                print(json.dumps(snapshots, indent=2, ensure_ascii=False))
+            return 0
+        parser.error("witness requires --list, --name, or --all")
+
+    try:
+        payload = _load_snapshot(args.snapshot)
+        snapshot = parse_snapshot(payload)
+    except (OSError, json.JSONDecodeError, SnapshotError) as exc:
+        print(f"error: {exc} ({ATTRIBUTION})", file=sys.stderr)
+        return 2
+
+    report = reconcile(snapshot, source_name=args.snapshot)
+    failed = _gate_failed(report, getattr(args, "fail_on", "error"))
+    gate = "FAIL" if failed else "PASS"
+
+    if args.command == "explain":
+        rendered = "\n".join(report.equations) + f"\nverdict: {report.verdict} | {ATTRIBUTION}\n"
+    elif args.format == "json":
+        rendered = json.dumps(report.as_dict(), indent=2, ensure_ascii=False) + "\n"
+    elif args.format == "sarif":
+        rendered = json.dumps(to_sarif(report), indent=2, ensure_ascii=False) + "\n"
+    else:
+        rendered = render_text(report, gate)
+
+    if getattr(args, "output", None) and args.command == "verify":
+        Path(args.output).write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+
+    return 1 if failed else 0
